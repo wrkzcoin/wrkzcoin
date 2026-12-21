@@ -490,6 +490,8 @@ namespace CryptoNote
 
         CachedBlockInfo getCachedBlockInfo(uint32_t index) const;
 
+        std::optional<uint32_t> readLastBlockIndex() const;
+
         BlockchainReadResult readDatabase(BlockchainReadBatch &batch) const;
 
         void addSpentKeyImage(const Crypto::KeyImage &keyImage, uint32_t blockIndex);

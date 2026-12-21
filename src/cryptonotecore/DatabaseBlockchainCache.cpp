@@ -748,10 +748,13 @@ namespace CryptoNote
             logger(Logging::DEBUGGING) << "Current db scheme version: " << *version;
         }
 
-        if (getTopBlockIndex() == 0)
+        // A stored index of zero means genesis is already indexed.
+        topBlockIndex = readLastBlockIndex();
+        if (!topBlockIndex.has_value())
         {
-            logger(Logging::DEBUGGING) << "top block index is null, add genesis block";
+            logger(Logging::DEBUGGING) << "No last block index found, adding genesis block";
             addGenesisBlock(CachedBlock(currency.genesisBlock()));
+            topBlockIndex = 0;
         }
     }
 
@@ -1918,33 +1921,37 @@ namespace CryptoNote
         return ExtractOutputKeysResult::SUCCESS;
     }
 
+    std::optional<uint32_t> DatabaseBlockchainCache::readLastBlockIndex() const
+    {
+        /* Reads the database directly rather than through readDatabase, so
+           it has to do readDatabase's job of not reading around a bulk
+           load's buffered blocks. In practice this branch is taken once,
+           before any of them exist. */
+        flushBulkBatch();
+
+        auto batch = BlockchainReadBatch().requestLastBlockIndex();
+        auto result = database.read(batch);
+
+        if (result)
+        {
+            logger(Logging::ERROR) << "Failed to read top block index from database";
+            throw std::system_error(result);
+        }
+
+        const auto [index, found] = batch.extractResult().getLastBlockIndex();
+        if (!found)
+        {
+            logger(Logging::TRACE) << "Top block index does not exist in database";
+            return std::nullopt;
+        }
+        return index;
+    }
+
     uint32_t DatabaseBlockchainCache::getTopBlockIndex() const
     {
         if (!topBlockIndex)
         {
-            /* Reads the database directly rather than through readDatabase, so
-               it has to do readDatabase's job of not reading around a bulk
-               load's buffered blocks. In practice this branch is taken once,
-               before any of them exist. */
-            flushBulkBatch();
-
-            auto batch = BlockchainReadBatch().requestLastBlockIndex();
-            auto result = database.read(batch);
-
-            if (result)
-            {
-                logger(Logging::ERROR) << "Failed to read top block index from database";
-                throw std::system_error(result);
-            }
-
-            auto readResult = batch.extractResult();
-            if (!readResult.getLastBlockIndex().second)
-            {
-                logger(Logging::TRACE) << "Top block index does not exist in database";
-                topBlockIndex = 0;
-            }
-
-            topBlockIndex = readResult.getLastBlockIndex().first;
+            topBlockIndex = readLastBlockIndex().value_or(0);
         }
 
         return *topBlockIndex;
